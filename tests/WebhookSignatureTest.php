@@ -101,3 +101,7 @@ Assert::false(strpos($controller, 'HTTP_X_PAYPERCUT_SIGNATURE') !== false, 'the 
 Assert::true(strpos($controller, 'PaypercutWebhookSignature::headerFromServer($_SERVER)') !== false, 'the webhook controller reads the header through the verifier');
 Assert::true(strpos($controller, 'PaypercutWebhookSignature::failure(') !== false, 'the webhook controller verifies through the verifier');
 Assert::false(strpos($controller, 'hash_hmac(') !== false, 'the webhook controller computes no HMAC of its own');
+
+// ── No secret, no processing ──
+Assert::false(strpos($controller, 'skipping signature verification') !== false, 'the webhook controller no longer skips verification without a secret');
+Assert::true(strpos($controller, "'webhook_secret_not_configured' ? 500 : 401") !== false, 'a missing secret answers 500 so Paypercut retries until the store is fixed');

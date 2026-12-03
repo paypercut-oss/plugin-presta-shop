@@ -252,7 +252,7 @@ Webhooks are **essential** for reliable payment processing. They notify your sto
 
 > **Important**: If you change your store's domain or move to a new server, delete the old webhook and create a new one.
 
-> **Manual Setup Alternative**: If automatic creation fails, go to [Paypercut Dashboard > Developers > Webhooks](https://dashboard.paypercut.io/developers/webhooks), create a webhook with URL `https://yourstore.com/module/paypercut/webhook`, subscribe to all events (`*`), and paste the webhook secret into the module configuration.
+> **Manual Setup Alternative**: If automatic creation fails, go to [Paypercut Dashboard > Developers > Webhooks](https://dashboard.paypercut.io/developers/webhooks), create a webhook with URL `https://yourstore.com/module/paypercut/webhook`, subscribe to all events (`*`), paste the webhook secret into the module's **Webhook Secret** field and click **Save**. Deliveries are rejected until a secret is stored.
 
 ### Step 4: General Settings
 

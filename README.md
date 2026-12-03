@@ -48,6 +48,10 @@ https://yourstore.com/module/paypercut/webhook
 Deliveries are verified against the `Paypercut-Signature` header
 (`t=<timestamp>,v1=<hex>`, HMAC-SHA256 of `<timestamp>.<raw body>`, 5-minute
 tolerance), as described in the webhook signatures guide on https://docs.paypercut.io.
+Without a stored secret every delivery is rejected; **Create Webhook** stores it
+automatically, or paste it into **Webhook Secret** after creating the webhook in
+the Paypercut Dashboard. A `checkout_session.completed` delivery re-fetches the
+session from the API and creates the order only when it is `complete`.
 
 ## Debug Sessions
 
@@ -108,6 +112,7 @@ paypercut/
 ├── classes/
 │   ├── PaypercutApi.php       # API client
 │   ├── PaypercutApiException.php # Structured API error
+│   ├── PaypercutCheckoutOrder.php # Order creation from a verified checkout (return + webhook)
 │   ├── PaypercutEnvironment.php  # dev/stage/production host resolution
 │   ├── PaypercutCustomer.php  # Customer mapping model
 │   ├── PaypercutTransaction.php # Transaction model
@@ -162,8 +167,8 @@ php tests/run.php
 It lints every PHP file and pins the pieces that must not drift: the
 environment host pairing, the telemetry deny assertion, the merchant-facing
 disclosure copy, the event catalogue in `docs/telemetry.md`, webhook signature
-verification (against a vector produced by Paypercut's own signer), and a ban on
-core APIs removed in PrestaShop 9. CI
+verification (against a vector produced by Paypercut's own signer), order
+creation from a verified checkout, and a ban on core APIs removed in PrestaShop 9. CI
 (`.github/workflows/tests.yml`) runs it on each push and pull request.
 
 ## Regenerating Translations
