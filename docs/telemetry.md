@@ -142,7 +142,7 @@ Webhooks:
 | Event | `error.code` | Notes |
 |---|---|---|
 | `webhook.received` | — | A delivery arrived, duplicate or not |
-| `webhook.rejected` | `empty_body` · `missing_signature` · `invalid_signature` | **The single most useful event a session carries.** A merchant whose orders never leave "pending" is almost always looking at one of these, and none of it is visible from Paypercut's side |
+| `webhook.rejected` | `empty_body` · `missing_signature` · `invalid_signature_structure` · `timestamp_out_of_tolerance` · `invalid_signature` | **The single most useful event a session carries.** A merchant whose orders never leave "pending" is almost always looking at one of these, and none of it is visible from Paypercut's side |
 | `webhook.unresolved` | `order_not_found` | A delivery that matched no order here |
 | `webhook.skipped` | — | A delivery type this module does not handle, or signature verification skipped because no secret is stored |
 | `webhook.payload_invalid` | `empty_or_unparsable` | |

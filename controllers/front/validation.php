@@ -42,7 +42,7 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
             // Last resort: if we have an id_cart param, an order may already exist
             $idCartParam = (int) Tools::getValue('id_cart');
             if ($idCartParam) {
-                $existingOrderId = Order::getOrderByCartId($idCartParam);
+                $existingOrderId = Order::getIdByCartId($idCartParam);
                 if ($existingOrderId) {
                     $this->redirectToConfirmation($idCartParam, $existingOrderId);
 
@@ -72,7 +72,7 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
         }
 
         // ── If order already exists (webhook or previous load), redirect immediately ──
-        $existingOrderId = Order::getOrderByCartId((int) $cart->id);
+        $existingOrderId = Order::getIdByCartId((int) $cart->id);
         if ($existingOrderId) {
             // Ensure transaction is linked
             $transaction = PaypercutTransaction::getByCartId((int) $cart->id);
@@ -306,7 +306,7 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
         $currencyIso = $currencyObj->iso_code;
 
         // Check if order already exists for this cart
-        $existingOrderId = Order::getOrderByCartId((int) $cart->id);
+        $existingOrderId = Order::getIdByCartId((int) $cart->id);
         if ($existingOrderId) {
             $module->logDebug('Order already exists for cart #' . $cart->id . ': Order #' . $existingOrderId);
 

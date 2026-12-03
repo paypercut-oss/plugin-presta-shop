@@ -45,6 +45,10 @@ The module can automatically create and manage webhooks. Click **Create Webhook*
 https://yourstore.com/module/paypercut/webhook
 ```
 
+Deliveries are verified against the `Paypercut-Signature` header
+(`t=<timestamp>,v1=<hex>`, HMAC-SHA256 of `<timestamp>.<raw body>`, 5-minute
+tolerance), as described in the webhook signatures guide on https://docs.paypercut.io.
+
 ## Debug Sessions
 
 When Paypercut support needs to see what your store is doing, open
@@ -109,6 +113,7 @@ paypercut/
 │   ├── PaypercutTransaction.php # Transaction model
 │   ├── PaypercutRefund.php    # Refund tracking model
 │   ├── PaypercutWebhookLog.php # Webhook idempotency log
+│   ├── PaypercutWebhookSignature.php # Paypercut-Signature verification
 │   └── telemetry/             # Debug sessions (see docs/telemetry.md)
 ├── tests/                     # Dependency-free suite: php tests/run.php
 ├── upgrade/                   # PrestaShop upgrade scripts
@@ -156,7 +161,9 @@ php tests/run.php
 
 It lints every PHP file and pins the pieces that must not drift: the
 environment host pairing, the telemetry deny assertion, the merchant-facing
-disclosure copy, and the event catalogue in `docs/telemetry.md`. CI
+disclosure copy, the event catalogue in `docs/telemetry.md`, webhook signature
+verification (against a vector produced by Paypercut's own signer), and a ban on
+core APIs removed in PrestaShop 9. CI
 (`.github/workflows/tests.yml`) runs it on each push and pull request.
 
 ## Regenerating Translations

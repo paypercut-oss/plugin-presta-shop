@@ -26,6 +26,7 @@
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutTransaction.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutRefund.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutWebhookLog.php';
+require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutWebhookSignature.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/telemetry/bootstrap.php';
 
 class PaypercutWebhookModuleFrontController extends ModuleFrontController
@@ -46,9 +47,7 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
     {
         // Read raw input
         $payload = file_get_contents('php://input');
-        $signature = isset($_SERVER['HTTP_X_PAYPERCUT_SIGNATURE'])
-            ? $_SERVER['HTTP_X_PAYPERCUT_SIGNATURE']
-            : '';
+        $signature = PaypercutWebhookSignature::headerFromServer($_SERVER);
 
         /** @var Paypercut $module */
         $module = $this->module;
@@ -62,9 +61,10 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
         }
 
         // Verify signature
-        if (!$this->verifySignature($payload, $signature)) {
-            $module->logError('Webhook signature verification failed.');
-            $this->reject($signature === '' ? 'missing_signature' : 'invalid_signature', 401);
+        $signatureFailure = $this->verifySignature($payload, $signature);
+        if ($signatureFailure !== '') {
+            $module->logError('Webhook signature verification failed: ' . $signatureFailure);
+            $this->reject($signatureFailure, 401);
             $this->respondJson(array('error' => 'Invalid signature'), 401);
 
             return;
@@ -192,7 +192,7 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
      * @param string $payload
      * @param string $signature
      *
-     * @return bool
+     * @return string '' when accepted, otherwise a PaypercutWebhookSignature failure code
      */
     private function verifySignature($payload, $signature)
     {
@@ -210,16 +210,10 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
                 ))
             );
 
-            return true;
+            return '';
         }
 
-        if (empty($signature)) {
-            return false;
-        }
-
-        $expected = hash_hmac('sha256', $payload, $secret);
-
-        return hash_equals($expected, $signature);
+        return PaypercutWebhookSignature::failure($payload, $signature, $secret);
     }
 
     // ──────────────────────────────────────────────
@@ -654,7 +648,7 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
 
         // client_reference_id is the cart id
         $cartId = (int) $clientRef;
-        $existingOrderId = Order::getOrderByCartId($cartId);
+        $existingOrderId = Order::getIdByCartId($cartId);
 
         if ($existingOrderId) {
             $module->logDebug('checkout.completed: order already exists for cart #' . $cartId);
@@ -809,7 +803,7 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
         $clientRef = isset($payment['client_reference_id']) ? $payment['client_reference_id'] : '';
 
         if ($clientRef) {
-            $orderId = Order::getOrderByCartId((int) $clientRef);
+            $orderId = Order::getIdByCartId((int) $clientRef);
             if ($orderId) {
                 return (int) $orderId;
             }
