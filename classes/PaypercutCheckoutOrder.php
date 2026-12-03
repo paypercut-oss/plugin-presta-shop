@@ -22,7 +22,7 @@ class PaypercutCheckoutOrder
      *
      * @param array $checkoutData checkout session as returned by GET /v1/checkouts/{id}
      *
-     * @return array{payment_id: string, payment_intent_id: string, payment_method: string, currency: string, amount: int|null}
+     * @return array{payment_id: string, payment_intent_id: string, payment_method: string, currency: string, scale: int, amount: int|null}
      */
     public static function paymentFields(array $checkoutData)
     {
@@ -39,12 +39,17 @@ class PaypercutCheckoutOrder
             $paymentMethod = (string) reset($checkoutData['payment_method_types']);
         }
 
+        // The API returns currency as {iso, scale}; amounts are in minor units of that scale.
         $currency = '';
+        $scale = 2;
         if (isset($checkoutData['currency'])) {
             if (is_string($checkoutData['currency'])) {
                 $currency = strtoupper($checkoutData['currency']);
             } elseif (is_array($checkoutData['currency']) && isset($checkoutData['currency']['iso'])) {
                 $currency = strtoupper($checkoutData['currency']['iso']);
+                if (isset($checkoutData['currency']['scale']) && is_numeric($checkoutData['currency']['scale'])) {
+                    $scale = max(0, (int) $checkoutData['currency']['scale']);
+                }
             }
         }
 
@@ -53,6 +58,7 @@ class PaypercutCheckoutOrder
             'payment_intent_id' => $paymentIntentId,
             'payment_method' => $paymentMethod,
             'currency' => $currency,
+            'scale' => $scale,
             'amount' => isset($checkoutData['amount_total']) ? (int) $checkoutData['amount_total'] : null,
         );
     }
@@ -76,7 +82,7 @@ class PaypercutCheckoutOrder
         }
 
         if ($fields['amount'] !== null && $fields['currency'] !== '') {
-            $comment .= 'Amount: ' . number_format($fields['amount'] / 100, 2) . ' ' . $fields['currency'];
+            $comment .= 'Amount: ' . number_format($fields['amount'] / pow(10, $fields['scale']), $fields['scale']) . ' ' . $fields['currency'];
         }
 
         return $comment;

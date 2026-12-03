@@ -131,6 +131,27 @@ Assert::same(null, $bare['amount'], 'no amount_total stays null');
 
 $objectCurrency = PaypercutCheckoutOrder::paymentFields(array('id' => 'cs_3', 'currency' => array('iso' => 'eur')));
 Assert::same('EUR', $objectCurrency['currency'], 'reads an object currency by iso');
+Assert::same(2, $objectCurrency['scale'], 'defaults the scale to 2 when the API omits it');
+Assert::same(2, $fields['scale'], 'a string currency keeps the default scale');
+
+// Shape of GET /v1/checkouts/{id} (paycore CheckoutSessionResponse): currency is {iso, scale}
+$apiShape = PaypercutCheckoutOrder::paymentFields(array(
+    'id' => 'cs_5',
+    'status' => 'complete',
+    'client_reference_id' => null,
+    'payment_intent' => 'pi_5',
+    'currency' => array('iso' => 'huf', 'scale' => 0),
+    'amount_total' => 75500,
+));
+Assert::same('HUF', $apiShape['currency'], 'reads the iso of the API currency object');
+Assert::same(0, $apiShape['scale'], 'reads the API currency scale');
+Assert::same(
+    'Payment completed via Paypercut (Webhook)' . PHP_EOL . 'Checkout ID: cs_5' . PHP_EOL . 'Payment ID: pi_5' . PHP_EOL . 'Amount: 75,500 HUF',
+    PaypercutCheckoutOrder::comment('Webhook', 'cs_5', $apiShape),
+    'formats the amount with the currency scale'
+);
+$nullIntent = PaypercutCheckoutOrder::paymentFields(array('id' => 'cs_6', 'payment_intent' => null));
+Assert::same('cs_6', $nullIntent['payment_id'], 'a null payment intent falls back to the session id');
 
 $expandedIntent = PaypercutCheckoutOrder::paymentFields(array('id' => 'cs_4', 'payment_intent' => array('id' => 'pi_x')));
 Assert::same('cs_4', $expandedIntent['payment_id'], 'an expanded payment intent object is not mistaken for an id');
