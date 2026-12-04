@@ -60,6 +60,10 @@ foreach (array(
     'FlusherDecideTest.php',
     'DisclosureTest.php',
     'EventCatalogTest.php',
+    'WebhookSignatureTest.php',
+    'PrestaShopCompatTest.php',
+    'CheckoutOrderTest.php',
+    'WebhookLogTest.php',
 ) as $suite) {
     require_once dirname(__FILE__) . '/' . $suite;
 }

@@ -23,9 +23,12 @@
  * @license   https://mit-license.org ( MIT )
  */
 
+require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutApi.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutTransaction.php';
+require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutCheckoutOrder.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutRefund.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutWebhookLog.php';
+require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutWebhookSignature.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/telemetry/bootstrap.php';
 
 class PaypercutWebhookModuleFrontController extends ModuleFrontController
@@ -46,9 +49,7 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
     {
         // Read raw input
         $payload = file_get_contents('php://input');
-        $signature = isset($_SERVER['HTTP_X_PAYPERCUT_SIGNATURE'])
-            ? $_SERVER['HTTP_X_PAYPERCUT_SIGNATURE']
-            : '';
+        $signature = PaypercutWebhookSignature::headerFromServer($_SERVER);
 
         /** @var Paypercut $module */
         $module = $this->module;
@@ -62,10 +63,14 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
         }
 
         // Verify signature
-        if (!$this->verifySignature($payload, $signature)) {
-            $module->logError('Webhook signature verification failed.');
-            $this->reject($signature === '' ? 'missing_signature' : 'invalid_signature', 401);
-            $this->respondJson(array('error' => 'Invalid signature'), 401);
+        $signatureFailure = $this->verifySignature($payload, $signature);
+        if ($signatureFailure !== '') {
+            // 500 rather than 401 for a missing secret: the store, not the
+            // sender, is misconfigured, and Paypercut keeps retrying until fixed.
+            $httpStatus = $signatureFailure === 'webhook_secret_not_configured' ? 500 : 401;
+            $module->logError('Webhook signature verification failed: ' . $signatureFailure);
+            $this->reject($signatureFailure, $httpStatus);
+            $this->respondJson(array('error' => 'Invalid signature'), $httpStatus);
 
             return;
         }
@@ -192,34 +197,13 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
      * @param string $payload
      * @param string $signature
      *
-     * @return bool
+     * @return string '' when accepted, otherwise a PaypercutWebhookSignature failure code
      */
     private function verifySignature($payload, $signature)
     {
         $secret = Configuration::get(Paypercut::CONFIG_WEBHOOK_SECRET);
 
-        if (empty($secret)) {
-            /** @var Paypercut $module */
-            $module = $this->module;
-            $module->logError('Warning: Webhook secret not configured, skipping signature verification.');
-
-            PaypercutTelemetryRecorder::record(
-                PaypercutTelemetryEvent::of('webhook.skipped', array(
-                    'webhook' => 'signature',
-                    'reason' => 'webhook_secret_not_configured',
-                ))
-            );
-
-            return true;
-        }
-
-        if (empty($signature)) {
-            return false;
-        }
-
-        $expected = hash_hmac('sha256', $payload, $secret);
-
-        return hash_equals($expected, $signature);
+        return PaypercutWebhookSignature::failure($payload, $signature, $secret);
     }
 
     // ──────────────────────────────────────────────
@@ -640,21 +624,49 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
         /** @var Paypercut $module */
         $module = $this->module;
 
-        $checkoutId = isset($checkout['id']) ? $checkout['id'] : '';
-        $clientRef = isset($checkout['client_reference_id']) ? $checkout['client_reference_id'] : '';
+        $checkoutId = isset($checkout['id']) ? (string) $checkout['id'] : '';
 
-        $module->logDebug('checkout.completed: ' . $checkoutId . ', ref: ' . $clientRef);
+        if ($checkoutId === '') {
+            $module->logError('checkout.completed: payload has no checkout session ID.');
 
-        // In most cases the validation controller already created the order.
-        // This handler is a safety net for race conditions.
+            return;
+        }
 
-        if (!$clientRef) {
+        // The payload is signed, but the order is created only from what the
+        // API says now. A lookup failure throws, so the delivery is retried.
+        $api = new PaypercutApi(Configuration::get(Paypercut::CONFIG_API_KEY));
+        $verified = $api->getCheckout($checkoutId);
+
+        if (!is_array($verified) || !isset($verified['id']) || $verified['id'] !== $checkoutId) {
+            throw new Exception('Checkout session ' . $checkoutId . ' could not be verified with the Paypercut API.');
+        }
+
+        $status = isset($verified['status']) ? (string) $verified['status'] : '';
+        $clientRef = isset($verified['client_reference_id']) ? (string) $verified['client_reference_id'] : '';
+
+        $module->logDebug('checkout.completed: ' . $checkoutId . ', status: ' . $status . ', ref: ' . $clientRef);
+
+        if ($status !== 'complete') {
+            PaypercutTelemetryRecorder::record(
+                PaypercutTelemetryEvent::of('webhook.skipped', array(
+                    'webhook' => 'checkout_session.completed',
+                    'reason' => 'session_not_complete',
+                ))
+            );
+
             return;
         }
 
         // client_reference_id is the cart id
         $cartId = (int) $clientRef;
-        $existingOrderId = Order::getOrderByCartId($cartId);
+
+        if ($cartId <= 0) {
+            $module->logError('checkout.completed: verified session ' . $checkoutId . ' has no cart reference.');
+
+            return;
+        }
+
+        $existingOrderId = Order::getIdByCartId($cartId);
 
         if ($existingOrderId) {
             $module->logDebug('checkout.completed: order already exists for cart #' . $cartId);
@@ -670,7 +682,6 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
             return;
         }
 
-        // Order doesn't exist yet – create it from the webhook
         $cart = new Cart($cartId);
         if (!Validate::isLoadedObject($cart)) {
             $module->logError('checkout.completed: invalid cart #' . $cartId);
@@ -686,10 +697,11 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
 
         $customer = new Customer($cart->id_customer);
         if (!Validate::isLoadedObject($customer)) {
+            $module->logError('checkout.completed: cart #' . $cartId . ' has no valid customer.');
+
             return;
         }
 
-        // Update or create transaction
         $transaction = PaypercutTransaction::getByCartId($cartId);
         if (!$transaction) {
             $transaction = PaypercutTransaction::getByCheckoutId($checkoutId);
@@ -702,66 +714,25 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
             $transaction->id_shop = (int) Context::getContext()->shop->id;
         }
 
-        $paymentId = isset($checkout['payment_intent'])
-            ? $checkout['payment_intent']
-            : (isset($checkout['id']) ? $checkout['id'] : '');
-
-        $transaction->payment_id = $paymentId;
-        $transaction->payment_intent_id = isset($checkout['payment_intent']) ? $checkout['payment_intent'] : '';
-        $transaction->payment_status = 'succeeded';
-
-        $currency = '';
-        if (isset($checkout['currency'])) {
-            if (is_string($checkout['currency'])) {
-                $currency = strtoupper($checkout['currency']);
-            } elseif (is_array($checkout['currency']) && isset($checkout['currency']['iso'])) {
-                $currency = strtoupper($checkout['currency']['iso']);
-            }
-        }
-        $transaction->currency = $currency;
-
-        if (isset($checkout['amount_total'])) {
-            $transaction->amount = (int) $checkout['amount_total'];
-        }
-
-        if ($transaction->id) {
-            $transaction->update();
-        } else {
-            $transaction->add();
-        }
-
-        // Create order
-        $orderStatusId = $module->getOrderStatusForPaymentStatus('succeeded');
-        $totalPaid = $cart->getOrderTotal(true, Cart::BOTH);
-        $currencyObj = new Currency($cart->id_currency);
-
-        $comment = 'Payment completed via Paypercut (Webhook fallback)' . PHP_EOL;
-        $comment .= 'Checkout ID: ' . $checkoutId;
-
-        $module->validateOrder(
-            (int) $cart->id,
-            $orderStatusId,
-            $totalPaid,
-            'Paypercut',
-            $comment,
-            array('transaction_id' => $paymentId),
-            (int) $currencyObj->id,
-            false,
-            $customer->secure_key
+        $result = PaypercutCheckoutOrder::createFromVerifiedCheckout(
+            $module,
+            $cart,
+            $customer,
+            $transaction,
+            $verified,
+            'Webhook'
         );
 
-        $orderId = (int) $module->currentOrder;
-        $transaction->id_order = $orderId;
-        $transaction->update();
-
+        $orderId = $result['order_id'];
+        $paymentId = (string) $result['fields']['payment_id'];
         $order = new Order($orderId);
 
         PaypercutTelemetryRecorder::record(
             PaypercutTelemetryEvent::of('checkout.webhook.order_created', array(
-                'order_status' => $orderStatusId,
+                'order_status' => $result['order_status'],
                 'source' => 'webhook',
             ))->about(array(
-                'payment_id' => (string) $paymentId,
+                'payment_id' => $paymentId,
                 'order_ref' => Paypercut::orderRef($order),
             ))
         );
@@ -769,10 +740,10 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
         PaypercutTelemetryRecorder::record(
             PaypercutTelemetryEvent::of('payment.succeeded', array(
                 'session_status' => 'complete',
-                'order_status' => $orderStatusId,
+                'order_status' => $result['order_status'],
                 'order_updated' => true,
             ))->about(array(
-                'payment_id' => (string) $paymentId,
+                'payment_id' => $paymentId,
                 'order_ref' => Paypercut::orderRef($order),
             ))
         );
@@ -809,7 +780,7 @@ class PaypercutWebhookModuleFrontController extends ModuleFrontController
         $clientRef = isset($payment['client_reference_id']) ? $payment['client_reference_id'] : '';
 
         if ($clientRef) {
-            $orderId = Order::getOrderByCartId((int) $clientRef);
+            $orderId = Order::getIdByCartId((int) $clientRef);
             if ($orderId) {
                 return (int) $orderId;
             }

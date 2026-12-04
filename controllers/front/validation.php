@@ -14,6 +14,7 @@
 
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutApi.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutTransaction.php';
+require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutCheckoutOrder.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/PaypercutCustomer.php';
 require_once _PS_MODULE_DIR_ . 'paypercut/classes/telemetry/bootstrap.php';
 
@@ -42,7 +43,7 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
             // Last resort: if we have an id_cart param, an order may already exist
             $idCartParam = (int) Tools::getValue('id_cart');
             if ($idCartParam) {
-                $existingOrderId = Order::getOrderByCartId($idCartParam);
+                $existingOrderId = Order::getIdByCartId($idCartParam);
                 if ($existingOrderId) {
                     $this->redirectToConfirmation($idCartParam, $existingOrderId);
 
@@ -72,7 +73,7 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
         }
 
         // ── If order already exists (webhook or previous load), redirect immediately ──
-        $existingOrderId = Order::getOrderByCartId((int) $cart->id);
+        $existingOrderId = Order::getIdByCartId((int) $cart->id);
         if ($existingOrderId) {
             // Ensure transaction is linked
             $transaction = PaypercutTransaction::getByCartId((int) $cart->id);
@@ -241,74 +242,22 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
         /** @var Paypercut $module */
         $module = $this->module;
 
-        // Extract IDs from checkout data
-        $paymentId = isset($checkoutData['payment_intent'])
-            ? $checkoutData['payment_intent']
-            : (isset($checkoutData['id']) ? $checkoutData['id'] : '');
+        $result = PaypercutCheckoutOrder::createFromVerifiedCheckout(
+            $module,
+            $cart,
+            $customer,
+            $transaction,
+            $checkoutData,
+            $isEmbedded ? 'Embedded Checkout' : 'Hosted Checkout'
+        );
 
-        $paymentIntentId = isset($checkoutData['payment_intent'])
-            ? $checkoutData['payment_intent']
-            : '';
+        $paymentId = $result['fields']['payment_id'];
+        $paymentIntentId = $result['fields']['payment_intent_id'];
+        $orderStatusId = $result['order_status'];
+        $orderId = $result['order_id'];
 
-        // Detect payment method
-        $paymentMethod = '';
-        if (isset($checkoutData['payment_method_types']) && is_array($checkoutData['payment_method_types'])) {
-            $paymentMethod = $checkoutData['payment_method_types'][0];
-        }
-
-        // Extract currency
-        $currency = '';
-        if (isset($checkoutData['currency'])) {
-            if (is_string($checkoutData['currency'])) {
-                $currency = strtoupper($checkoutData['currency']);
-            } elseif (is_array($checkoutData['currency']) && isset($checkoutData['currency']['iso'])) {
-                $currency = strtoupper($checkoutData['currency']['iso']);
-            }
-        }
-
-        // Update transaction record
-        $transaction->payment_id = $paymentId;
-        $transaction->payment_intent_id = $paymentIntentId;
-        $transaction->payment_status = 'succeeded';
-        $transaction->payment_method = $paymentMethod;
-        if ($currency) {
-            $transaction->currency = $currency;
-        }
-        if (isset($checkoutData['amount_total'])) {
-            $transaction->amount = (int) $checkoutData['amount_total'];
-        }
-        $transaction->update();
-
-        // Build order comment
-        $modeLabel = $isEmbedded ? 'Embedded' : 'Hosted';
-        $comment = 'Payment completed via Paypercut (' . $modeLabel . ' Checkout)' . PHP_EOL;
-        $comment .= 'Checkout ID: ' . $transaction->checkout_id . PHP_EOL;
-
-        if ($paymentId) {
-            $comment .= 'Payment ID: ' . $paymentId . PHP_EOL;
-        }
-
-        if (isset($checkoutData['amount_total']) && $currency) {
-            $comment .= 'Amount: ' . number_format($checkoutData['amount_total'] / 100, 2) . ' ' . $currency;
-        }
-
-        // Get order status
-        $orderStatusId = $module->getOrderStatusForPaymentStatus('succeeded');
-
-        // Determine display name
-        $displayName = 'Paypercut';
-        if ($paymentMethod) {
-            $displayName = 'Paypercut (' . ucfirst(str_replace('_', ' ', $paymentMethod)) . ')';
-        }
-
-        // Retrieve currency ID for PrestaShop
-        $currencyObj = new Currency($cart->id_currency);
-        $currencyIso = $currencyObj->iso_code;
-
-        // Check if order already exists for this cart
-        $existingOrderId = Order::getOrderByCartId((int) $cart->id);
-        if ($existingOrderId) {
-            $module->logDebug('Order already exists for cart #' . $cart->id . ': Order #' . $existingOrderId);
+        if (!$result['created']) {
+            $module->logDebug('Order already exists for cart #' . $cart->id . ': Order #' . $orderId);
 
             PaypercutTelemetryRecorder::record(
                 PaypercutTelemetryEvent::of('order.confirmation_skipped', array(
@@ -317,38 +266,14 @@ class PaypercutValidationModuleFrontController extends ModuleFrontController
                     'after_lock' => false,
                 ))->about(array(
                     'payment_id' => (string) $paymentId,
-                    'order_ref' => Paypercut::orderRef(new Order((int) $existingOrderId)),
+                    'order_ref' => Paypercut::orderRef(new Order($orderId)),
                 ))
             );
-            // Update transaction with order id
-            $transaction->id_order = (int) $existingOrderId;
-            $transaction->update();
-            // Redirect to confirmation
-            $this->redirectToConfirmation((int) $cart->id, (int) $existingOrderId, $customer->secure_key);
+
+            $this->redirectToConfirmation((int) $cart->id, $orderId, $customer->secure_key);
 
             return;
         }
-
-        // Create the PrestaShop order via validateOrder()
-        $totalPaid = $cart->getOrderTotal(true, Cart::BOTH);
-
-        $module->validateOrder(
-            (int) $cart->id,
-            $orderStatusId,
-            $totalPaid,
-            $displayName,
-            $comment,
-            array('transaction_id' => $paymentId),
-            (int) $currencyObj->id,
-            false,
-            $customer->secure_key
-        );
-
-        $orderId = (int) $module->currentOrder;
-
-        // Link transaction to order
-        $transaction->id_order = $orderId;
-        $transaction->update();
 
         $module->logDebug('Order #' . $orderId . ' created for cart #' . $cart->id);
 

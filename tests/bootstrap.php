@@ -42,6 +42,11 @@ class Tools
         return substr(str_repeat('abcdefghijklmnopqrstuvwxyz', 4), 0, $length);
     }
 
+    public static function substr($str, $start, $length = false)
+    {
+        return $length === false ? substr($str, $start) : substr($str, $start, $length);
+    }
+
     public static function safeOutput($str)
     {
         return htmlspecialchars($str, ENT_QUOTES, 'UTF-8');
@@ -92,25 +97,44 @@ class Configuration
 
 class DbQuery
 {
+    private $parts = array();
+
     public function select($x)
     {
+        $this->parts[] = 'SELECT ' . $x;
+
         return $this;
     }
 
     public function from($x)
     {
+        $this->parts[] = 'FROM ' . $x;
+
         return $this;
     }
 
     public function where($x)
     {
+        $this->parts[] = 'WHERE ' . $x;
+
         return $this;
+    }
+
+    public function __toString()
+    {
+        return implode(' ', $this->parts);
     }
 }
 
 /** A store that never has anything in it, so token() resolves to ''. */
 class Db
 {
+    /** @var mixed what getValue() returns; a suite may set it and must reset it */
+    public static $nextValue = false;
+
+    /** @var string[] queries passed to getValue() */
+    public static $queries = array();
+
     public static function getInstance()
     {
         return new self();
@@ -123,7 +147,9 @@ class Db
 
     public function getValue($sql)
     {
-        return false;
+        self::$queries[] = (string) $sql;
+
+        return self::$nextValue;
     }
 
     public function execute($sql)

@@ -142,9 +142,9 @@ Webhooks:
 | Event | `error.code` | Notes |
 |---|---|---|
 | `webhook.received` | — | A delivery arrived, duplicate or not |
-| `webhook.rejected` | `empty_body` · `missing_signature` · `invalid_signature` | **The single most useful event a session carries.** A merchant whose orders never leave "pending" is almost always looking at one of these, and none of it is visible from Paypercut's side |
+| `webhook.rejected` | `empty_body` · `webhook_secret_not_configured` · `missing_signature` · `invalid_signature_structure` · `timestamp_out_of_tolerance` · `invalid_signature` | **The single most useful event a session carries.** A merchant whose orders never leave "pending" is almost always looking at one of these, and none of it is visible from Paypercut's side |
 | `webhook.unresolved` | `order_not_found` | A delivery that matched no order here |
-| `webhook.skipped` | — | A delivery type this module does not handle, or signature verification skipped because no secret is stored |
+| `webhook.skipped` | — | A delivery type this module does not handle, or a `checkout_session.completed` whose session the API does not report as `complete` (`reason: session_not_complete`) |
 | `webhook.payload_invalid` | `empty_or_unparsable` | |
 | `webhook.error` | `http_500` | Processing threw |
 | `webhook.registered` / `webhook.registration_failed` | `rejected` | Webhook setup from the settings page |
@@ -279,14 +279,11 @@ included.
    (`connection_changed`), so anything after that point is not recorded.
 3. **A card refused inside the checkout iframe is not visible.** Closing that
    needs browser-side telemetry.
-4. **This module does not reject unsigned deliveries.** When no webhook secret
-   is stored it processes the delivery and emits `webhook.skipped` with
-   `reason: webhook_secret_not_configured` rather than `webhook.rejected`.
-5. **Only `merchant_stopped` produces a `session.stopped` wire event.** Expiry,
+4. **Only `merchant_stopped` produces a `session.stopped` wire event.** Expiry,
    a re-key and an environment change are recorded locally, in the session
    record and the PrestaShop log, but the edge never hears about them — the
    token is gone by then.
-6. **There is no `payment.closed_unpaid`.** The reference implementation splits
+5. **There is no `payment.closed_unpaid`.** The reference implementation splits
    an expired session from a `complete` + `unpaid` one, because the latter is a
    successful authorisation awaiting manual capture rather than a decline. This
    module has no code path that reaches that state, so reporting it would be

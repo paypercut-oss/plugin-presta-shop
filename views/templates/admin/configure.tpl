@@ -254,16 +254,15 @@
                             </div>
                         </div>
 
-                        {if !empty($paypercut_webhook_secret)}
                         <div class="form-group">
-                            <label class="control-label col-lg-3">{l s='Webhook Secret' mod='paypercut'}</label>
+                            <label for="PAYPERCUT_WEBHOOK_SECRET" class="control-label col-lg-3">{l s='Webhook Secret' mod='paypercut'}</label>
                             <div class="col-lg-6">
-                                <input type="text" class="form-control" readonly
-                                       value="{$paypercut_webhook_secret|escape:'html':'UTF-8'}" />
+                                <input type="password" class="form-control" id="PAYPERCUT_WEBHOOK_SECRET" name="PAYPERCUT_WEBHOOK_SECRET"
+                                       value="" autocomplete="new-password"
+                                       placeholder="{$paypercut_webhook_secret|escape:'html':'UTF-8'}" />
                                 <p class="help-block">{l s='Used for webhook signature verification. Stored securely.' mod='paypercut'}</p>
                             </div>
                         </div>
-                        {/if}
                     </div>
                 </div>
             </div>

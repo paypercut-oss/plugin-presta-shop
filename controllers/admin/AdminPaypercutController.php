@@ -192,6 +192,12 @@ class AdminPaypercutController extends ModuleAdminController
             Configuration::updateValue(Paypercut::CONFIG_APPLE_PAY, (int) Tools::getValue('PAYPERCUT_APPLE_PAY', 0));
             Configuration::updateValue(Paypercut::CONFIG_LOGGING, (int) Tools::getValue('PAYPERCUT_LOGGING', 0));
 
+            // Blank keeps the stored secret; it is never echoed back to the form.
+            $webhookSecret = trim((string) Tools::getValue('PAYPERCUT_WEBHOOK_SECRET', ''));
+            if ($webhookSecret !== '') {
+                Configuration::updateValue(Paypercut::CONFIG_WEBHOOK_SECRET, $webhookSecret);
+            }
+
             // Payment method domain registration
             $this->ensurePaymentMethodDomain($apiKey);
 
