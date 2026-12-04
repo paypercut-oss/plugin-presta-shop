@@ -168,7 +168,7 @@ It lints every PHP file and pins the pieces that must not drift: the
 environment host pairing, the telemetry deny assertion, the merchant-facing
 disclosure copy, the event catalogue in `docs/telemetry.md`, webhook signature
 verification (against a vector produced by Paypercut's own signer), order
-creation from a verified checkout, and a ban on core APIs removed in PrestaShop 9. CI
+creation from a verified checkout, the webhook idempotency log, and a ban on core APIs removed in PrestaShop 9. CI
 (`.github/workflows/tests.yml`) runs it on each push and pull request.
 
 ## Regenerating Translations

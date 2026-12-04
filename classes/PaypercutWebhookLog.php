@@ -16,6 +16,9 @@ if (!defined('_PS_VERSION_')) {
 
 class PaypercutWebhookLog extends ObjectModel
 {
+    /** Matches the event_id VARCHAR(255) column in sql/install.php */
+    const EVENT_ID_MAX_LENGTH = 255;
+
     /** @var int */
     public $id_paypercut_webhook_log;
 
@@ -48,7 +51,7 @@ class PaypercutWebhookLog extends ObjectModel
                 'type' => self::TYPE_STRING,
                 'validate' => 'isGenericName',
                 'required' => true,
-                'size' => 64,
+                'size' => self::EVENT_ID_MAX_LENGTH,
             ),
             'event_type' => array(
                 'type' => self::TYPE_STRING,
@@ -89,10 +92,29 @@ class PaypercutWebhookLog extends ObjectModel
         $sql = new DbQuery();
         $sql->select('id_paypercut_webhook_log');
         $sql->from('paypercut_webhook_log');
-        $sql->where('event_id = \'' . pSQL($eventId) . '\'');
+        $sql->where('event_id = \'' . pSQL(self::storageKey($eventId)) . '\'');
         $sql->where('status = \'processed\'');
 
         return (bool) Db::getInstance()->getValue($sql);
+    }
+
+    /**
+     * The event_id value stored for a Paypercut event ID.
+     *
+     * Paycore event IDs are composite (e.g. "checkout_session.completed:v1:<session>:..."),
+     * so they are stored as-is up to the column width and hashed beyond it.
+     *
+     * @param string $eventId
+     *
+     * @return string
+     */
+    public static function storageKey($eventId)
+    {
+        $eventId = (string) $eventId;
+
+        return strlen($eventId) <= self::EVENT_ID_MAX_LENGTH
+            ? $eventId
+            : 'sha256:' . hash('sha256', $eventId);
     }
 
     /**
@@ -112,13 +134,27 @@ class PaypercutWebhookLog extends ObjectModel
             $idShop = (int) Context::getContext()->shop->id;
         }
 
-        $log = new self();
-        $log->event_id = $eventId;
+        $key = self::storageKey($eventId);
+
+        // event_id is UNIQUE: a retry of a failed event updates its row rather than inserting.
+        $sql = new DbQuery();
+        $sql->select('id_paypercut_webhook_log');
+        $sql->from('paypercut_webhook_log');
+        $sql->where('event_id = \'' . pSQL($key) . '\'');
+        $existingId = (int) Db::getInstance()->getValue($sql);
+
+        $log = new self($existingId ?: null);
+        $log->event_id = $key;
         $log->event_type = $eventType;
         $log->status = $status;
         $log->error_message = $errorMessage ? Tools::substr($errorMessage, 0, 500) : null;
         $log->id_shop = (int) $idShop;
-        $log->add();
+
+        if ($existingId) {
+            $log->update();
+        } else {
+            $log->add();
+        }
 
         return $log;
     }
